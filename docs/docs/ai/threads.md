@@ -249,8 +249,26 @@ enabled = true
 capture_tools = false
 ```
 
+To capture only some of your agents, list them by the names `--harness` takes
+(`claude-code`, `codex`, `copilot`, `grok`, `hermes`, `kiro`, `opencode`, `pi`,
+`omp`, `amp`, `vibe` or `antigravity`). For example, to keep a work machine's
+Copilot sessions out of your sync while still capturing Claude Code and Codex:
+
+```toml
+[threads]
+enabled = true
+harnesses = ["claude-code", "codex"]
+```
+
+Without `harnesses`, every agent is captured. An empty list captures none. The
+daemon neither captures nor imports the threads of an agent that the list
+leaves out, and `atuin threads import --harness` and `atuin threads push` refuse
+to take one. A name this version of Atuin doesn't know is ignored, so a config
+shared with a newer version still works.
+
 These settings, and the filters above, apply to threads captured or imported
-after the daemon restarts. Threads already captured keep what they had.
+after the daemon restarts. Threads already captured keep what they had, and
+threads synced from your other machines still arrive.
 
 ## Searching
 

@@ -328,6 +328,29 @@ fn capture_starts_when_the_config_turns_it_on(
     machine.wait_until_said(&untouched.id, &said(&idle));
 }
 
+/// With `harnesses` set, the daemon captures and imports only the agents it lists. Naming an
+/// agent it leaves out to `atuin threads import` or `atuin threads push` is refused.
+#[rstest]
+fn only_the_listed_agents_are_captured_and_imported(project: TempDir) {
+    let mut machine = Machine::with_config("", "enabled = true\nharnesses = [\"codex\"]\n");
+    machine.start_daemon();
+    let left_out =
+        Transcript::create(machine.home(), Agent::Claude, project.path(), &[Turn::new()]);
+    let turns = [Turn::new()];
+    let listed = Transcript::create(machine.home(), Agent::Codex, project.path(), &turns);
+    machine.wait_until_said(&listed.id, &said(&turns));
+
+    machine.run(&["threads", "import"]);
+    assert_eq!(machine.session(&left_out.id), None, "an agent left out was captured");
+
+    let import = ["threads", "import", "--harness", "claude-code"];
+    let push = ["threads", "push", "--harness", "claude-code", "--session", "s1"];
+    for args in [&import[..], &push[..]] {
+        let refused = ai::failed(&machine.atuin(args).stdin(Stdio::null()).output().unwrap());
+        assert!(refused.contains("`threads.harnesses` leaves out claude-code"), "{refused}");
+    }
+}
+
 /// The command `atuin threads resume --print` prints to resume `transcript` in its own agent, from
 /// `cwd`.
 fn resume_line(transcript: &Transcript, cwd: &Path) -> String {

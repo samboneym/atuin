@@ -7,6 +7,8 @@
 //! `max_preview_height`, `enter_accept`, `keymap_mode`, `theme`) is read from the top-level
 //! settings, so the picker matches the history search without configuring it twice.
 
+#[cfg(feature = "ai")]
+use atuin_common::harnesstools::AnyHarness;
 use clap::ValueEnum;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -136,6 +138,12 @@ pub struct Threads {
     /// tool's name.
     pub capture_tools: bool,
 
+    /// The agents whose threads are captured and imported, by the names `--harness` takes
+    /// (`claude-code`, `codex`, `copilot`, ...). Unset: every agent. An empty list captures
+    /// none. A name that no agent has is ignored, so a config shared with an older atuin still
+    /// loads there. Threads already captured are kept.
+    pub harnesses: Option<Vec<String>>,
+
     /// The filter the picker opens in. Unset: `global`. A mode that can't apply here opens in
     /// `workspace` inside a git repository (`branch` on a detached `HEAD`), else in `global`; and
     /// `workspace` opens in `global` when the workspace has no threads at all.
@@ -164,12 +172,56 @@ impl Default for Threads {
         Self {
             enabled: false,
             capture_tools: true,
+            harnesses: None,
             filter_mode: None,
             inline_height: None,
             resume_chooser: true,
             mouse: None,
             resume: AiSessionResume::default(),
         }
+    }
+}
+
+/// The agents whose threads are captured and imported, as [`Threads::harnesses`] lists them.
+#[cfg(feature = "ai")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CapturedHarnesses {
+    /// Every agent: `harnesses` is unset.
+    #[default]
+    All,
+    /// Only these agents.
+    Only(Vec<HarnessKind>),
+}
+
+#[cfg(feature = "ai")]
+impl CapturedHarnesses {
+    /// Whether threads of `harness` are captured and imported.
+    #[must_use]
+    pub fn contains(&self, harness: HarnessKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(harnesses) => harnesses.contains(&harness),
+        }
+    }
+}
+
+#[cfg(feature = "ai")]
+impl Threads {
+    /// The agents [`Self::harnesses`] lists, and the names in it that no agent has.
+    #[must_use]
+    pub fn captured_harnesses(&self) -> (CapturedHarnesses, Vec<&str>) {
+        let Some(names) = &self.harnesses else {
+            return (CapturedHarnesses::All, Vec::new());
+        };
+        let mut harnesses = Vec::new();
+        let mut unknown = Vec::new();
+        for name in names {
+            match AnyHarness::from_name(name) {
+                Ok(harness) => harnesses.push(HarnessKind::from(&harness)),
+                Err(_) => unknown.push(name.as_str()),
+            }
+        }
+        (CapturedHarnesses::Only(harnesses), unknown)
     }
 }
 
@@ -191,6 +243,7 @@ mod tests {
             r#"
             enabled = true
             capture_tools = false
+            harnesses = ["claude-code", "codex"]
             filter_mode = "global"
             inline_height = 20
             resume_chooser = false
@@ -204,6 +257,10 @@ mod tests {
         .unwrap();
         assert!(parsed.enabled);
         assert!(!parsed.capture_tools);
+        assert_eq!(
+            parsed.harnesses.as_deref(),
+            Some(["claude-code".to_owned(), "codex".to_owned()].as_slice())
+        );
         assert_eq!(parsed.filter_mode, Some(AiSessionFilterMode::Global));
         assert_eq!(parsed.inline_height, Some(20));
         assert!(!parsed.resume_chooser);
@@ -216,6 +273,54 @@ mod tests {
             );
             assert_eq!(parsed.resume.template(HarnessKind::Codex), None);
             assert_eq!(parsed.resume.template(HarnessKind::Pi), Some("pi --session {id}"));
+        }
+    }
+
+    #[cfg(feature = "ai")]
+    #[rstest]
+    #[case::unset(None, CapturedHarnesses::All, &[])]
+    #[case::empty(Some(&[][..]), CapturedHarnesses::Only(vec![]), &[])]
+    #[case::names_and_aliases(
+        Some(&["claude", "codex", "omp", "agy"][..]),
+        CapturedHarnesses::Only(vec![
+            HarnessKind::ClaudeCode,
+            HarnessKind::Codex,
+            HarnessKind::Omp,
+            HarnessKind::Antigravity,
+        ]),
+        &[],
+    )]
+    #[case::unknown_ignored(
+        Some(&["codex", "not-an-agent"][..]),
+        CapturedHarnesses::Only(vec![HarnessKind::Codex]),
+        &["not-an-agent"],
+    )]
+    fn captured_harnesses(
+        #[case] names: Option<&[&str]>,
+        #[case] expected: CapturedHarnesses,
+        #[case] unknown: &[&str],
+    ) {
+        let threads = Threads {
+            harnesses: names.map(|names| names.iter().map(|&name| name.to_owned()).collect()),
+            ..Threads::default()
+        };
+        assert_eq!(threads.captured_harnesses(), (expected, unknown.to_vec()));
+    }
+
+    /// Every agent's own name, as `--harness` takes it, selects that agent alone.
+    #[cfg(feature = "ai")]
+    #[rstest]
+    fn every_harness_name_selects_its_harness() {
+        use atuin_common::harnesstools::Harness as _;
+
+        for harness in AnyHarness::all() {
+            let threads = Threads {
+                harnesses: Some(vec![harness.name().to_owned()]),
+                ..Threads::default()
+            };
+            let (captured, unknown) = threads.captured_harnesses();
+            assert!(unknown.is_empty(), "{}", harness.name());
+            assert_eq!(captured, CapturedHarnesses::Only(vec![HarnessKind::from(harness)]));
         }
     }
 }

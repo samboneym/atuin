@@ -1,12 +1,15 @@
-//! What capture keeps of a session beyond [`ToolCapture`](super::ToolCapture): the user's history
-//! and output filters, applied to the commands an agent runs as to the ones they run themselves;
-//! files whose contents are credentials; and redaction, with the user's own patterns.
+//! What capture keeps of a session beyond [`ToolCapture`](super::ToolCapture): the agents whose
+//! threads it takes (`threads.harnesses`); the user's history and output filters, applied to the
+//! commands an agent runs as to the ones they run themselves; files whose contents are
+//! credentials; and redaction, with the user's own patterns.
 
 use std::borrow::Cow;
 use std::path::Path;
 
+use atuin_client::ai_session::HarnessKind;
 use atuin_client::settings::Settings;
 use atuin_client::settings::output::CommandFilter;
+use atuin_client::settings::threads::CapturedHarnesses;
 use atuin_common::harnesstools::access::Access;
 use atuin_common::harnesstools::session::ToolUse;
 use atuin_common::secrets::files::SensitiveFiles;
@@ -33,6 +36,7 @@ pub(super) enum Verdict {
 /// The settings capture applies to what it keeps.
 #[derive(Clone, Debug)]
 pub struct CapturePolicy {
+    harnesses: CapturedHarnesses,
     history_filter: RegexSet,
     cwd_filter: RegexSet,
     secrets_filter: bool,
@@ -47,6 +51,7 @@ impl Default for CapturePolicy {
     /// The built-in rules alone.
     fn default() -> Self {
         Self {
+            harnesses: CapturedHarnesses::All,
             history_filter: RegexSet::empty(),
             cwd_filter: RegexSet::empty(),
             secrets_filter: true,
@@ -61,7 +66,12 @@ impl Default for CapturePolicy {
 impl CapturePolicy {
     #[must_use]
     pub fn from_settings(settings: &Settings) -> Self {
+        let (harnesses, unknown) = settings.threads.captured_harnesses();
+        for name in unknown {
+            tracing::warn!(name, "threads.harnesses names no agent this atuin knows; ignoring it");
+        }
         Self {
+            harnesses,
             history_filter: settings.history_filter.clone(),
             cwd_filter: settings.cwd_filter.clone(),
             secrets_filter: settings.secrets_filter,
@@ -70,6 +80,11 @@ impl CapturePolicy {
             redactor: settings.security.redactor(BuiltinSecrets::On),
             users: settings.security.redactor(BuiltinSecrets::Off),
         }
+    }
+
+    /// Whether threads of `harness` are captured and imported (`threads.harnesses`).
+    pub(super) fn captures(&self, harness: HarnessKind) -> bool {
+        self.harnesses.contains(harness)
     }
 
     /// Whether history ignores what runs in `cwd`: then none of a session's calls there are kept.
@@ -164,6 +179,7 @@ pub(super) mod tests {
     #[fixture]
     pub(crate) fn policy() -> CapturePolicy {
         CapturePolicy {
+            harnesses: CapturedHarnesses::All,
             history_filter: RegexSet::new(["^psql"]).unwrap(),
             cwd_filter: RegexSet::new(["^/secret"]).unwrap(),
             secrets_filter: true,
@@ -249,5 +265,23 @@ pub(super) mod tests {
         #[case] ignored: bool,
     ) {
         assert_eq!(policy.ignores_dir(Path::new(cwd)), ignored);
+    }
+
+    #[rstest]
+    #[case::unset(None, true, true)]
+    #[case::listed(Some(vec!["codex", "copilot-cli"]), true, true)]
+    #[case::left_out(Some(vec!["codex"]), true, false)]
+    #[case::none(Some(vec![]), false, false)]
+    fn captures_the_agents_that_threads_harnesses_lists(
+        #[case] harnesses: Option<Vec<&str>>,
+        #[case] codex: bool,
+        #[case] copilot: bool,
+    ) {
+        let mut settings = Settings::default();
+        settings.threads.harnesses =
+            harnesses.map(|names| names.into_iter().map(str::to_owned).collect());
+        let policy = CapturePolicy::from_settings(&settings);
+        assert_eq!(policy.captures(HarnessKind::Codex), codex);
+        assert_eq!(policy.captures(HarnessKind::Copilot), copilot);
     }
 }

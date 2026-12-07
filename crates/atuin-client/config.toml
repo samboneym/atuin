@@ -355,6 +355,12 @@ enter_accept = true
 ## files read and written), with secrets redacted. Off keeps only each tool's name.
 # capture_tools = true
 
+## The agents to capture and import threads from, by the names `--harness` takes
+## (claude-code, codex, copilot, grok, hermes, kiro, opencode, pi, omp, amp, vibe and
+## antigravity). Unset captures every agent; an empty list captures none. A name this
+## atuin doesn't know is ignored.
+# harnesses = ["claude-code", "codex"]
+
 ## The rest are settings for `atuin threads resume`, the picker over captured threads.
 ## It follows the history search's style, invert, show_preview, max_preview_height,
 ## enter_accept, keymap_mode and theme settings.

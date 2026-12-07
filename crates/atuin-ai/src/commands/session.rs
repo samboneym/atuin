@@ -270,6 +270,21 @@ pub async fn run(cmd: Cmd, settings: Settings) -> Result<()> {
         Cmd::Push { .. } => Style::Plain,
     };
 
+    // The daemon never captures or imports an agent that `threads.harnesses` leaves out, so
+    // naming one here is a mistake to report rather than an import of nothing.
+    let named = match &cmd {
+        Cmd::Push { harness, .. } => Some(HarnessKind::from(*harness)),
+        Cmd::Import { harness, .. } => harness.map(HarnessKind::from),
+        _ => None,
+    };
+    let (captured, _) = settings.threads.captured_harnesses();
+    if let Some(harness) = named.filter(|&harness| !captured.contains(harness)) {
+        return Err(eyre!(
+            "`threads.harnesses` leaves out {}; add it there to capture its threads",
+            harness_name(harness)
+        ));
+    }
+
     // `status` reports capture itself.
     if !settings.threads.enabled && !matches!(cmd, Cmd::Status { .. }) {
         userio::log::warn!("threads-capture-off");

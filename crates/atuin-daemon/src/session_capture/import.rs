@@ -66,7 +66,7 @@ impl SessionImporter {
             let mut failed = 0u64;
             for harness in AnyHarness::all() {
                 let kind = HarnessKind::from(harness);
-                if filter.is_some_and(|want| want != kind) {
+                if filter.is_some_and(|want| want != kind) || !self.sink.policy.captures(kind) {
                     continue;
                 }
                 let Some(observed) = harness.sessions(&self.pool) else {

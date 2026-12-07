@@ -50,9 +50,9 @@ pub struct SessionCaptureEngine {
 }
 
 impl SessionCaptureEngine {
-    /// Capture every harness's sessions from `since` on: one with nothing stored yet only once
-    /// it changes after, then whole. The rest, sessions nobody touches since, are history, which
-    /// is `atuin threads import`'s to bring in.
+    /// Capture the sessions of each harness that `threads.harnesses` lets in, from `since` on:
+    /// one with nothing stored yet only once it changes after, then whole. The rest, sessions
+    /// nobody touches since, are history, which is `atuin threads import`'s to bring in.
     pub fn spawn(sink: &Arc<Sink>, pool: &BlockingPool, since: SystemTime) -> Self {
         // Before any listener reads, so no row it catches up on is taken for one written since.
         #[cfg(feature = "octavo")]
@@ -60,10 +60,13 @@ impl SessionCaptureEngine {
         let mut listeners = Vec::new();
 
         for harness in AnyHarness::all() {
+            let kind = HarnessKind::from(harness);
+            if !sink.policy.captures(kind) {
+                continue;
+            }
             let Some(sessions) = harness.sessions(pool) else {
                 continue;
             };
-            let kind = HarnessKind::from(harness);
             let sink = sink.clone();
             let listen = move || listen(kind, sink.clone(), sessions.clone(), since);
             listeners.push(tokio::spawn(supervise(kind, listen, LISTENER_RETRY_START)));
